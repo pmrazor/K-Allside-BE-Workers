@@ -7,9 +7,17 @@
 	"name": "ka-workers",
 	"main": "src/index.ts",
 	"compatibility_date": "2025-07-26",
+	"compatibility_flags": ["nodejs_compat"],
 	"observability": {
 		"enabled": true
-	}
+	},
+	"hyperdrive": [
+			{
+    		"binding": "DB",
+      		"id": "b37f2046a5ca4409b946b2e8bca6240f",
+      		"localConnectionString": "postgres://<user>:<password>@<host>:<port>/postgres?sslmode=require"
+    	}
+	]
 	/**
 	 * Smart Placement
 	 * Docs: https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
