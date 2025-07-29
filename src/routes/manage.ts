@@ -53,11 +53,11 @@ router.post('/subscribe', withAuth, async (request: IRequest & { user?: UserInfo
         await client.query("UPDATE users SET point = $1 WHERE id = $2", [finalPoint, userId]);
         
         await client.query('COMMIT');
-        return new Response('Subscription updated successfully.');
+        return new Response('구독 업데이트가 완료되었습니다.');
     } catch (error) {
         await client.query('ROLLBACK');
-        console.error("Subscription Error:", error);
-        return new Response('An internal server error occurred.', { status: 500 });
+        console.error("구독 오류:", error);
+        return new Response('서버 오류가 발생하였습니다.', { status: 500 });
     } finally {
         if (client) await client.end();
     }

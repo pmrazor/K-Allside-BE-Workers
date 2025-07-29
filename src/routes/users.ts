@@ -12,7 +12,7 @@ router.post('/signup', async (request: IRequest, env: Env) => {
     const { email, password, nickname }: { email: string; password: string; nickname: string } = await request.json();
     
     if (!email || !password || !nickname) {
-        return new Response('Email, password, and nickname are required.', { status: 400 });
+        return new Response('이메일, 비밀번호, 닉네임이 필요합니다.', { status: 400 });
     }
     
     const client = new Client({ connectionString: env.DB.connectionString });
@@ -26,7 +26,7 @@ router.post('/signup', async (request: IRequest, env: Env) => {
         );
         
         if (existingUsers.length > 0) {
-            return new Response('Email or nickname already in use.', { status: 409 });
+            return new Response('이메일 또는 닉네임이 이미 사용중입니다.', { status: 409 });
         }
         
         // 비밀번호 해싱
@@ -38,10 +38,10 @@ router.post('/signup', async (request: IRequest, env: Env) => {
             [email, hashedPassword, nickname]
         );
         
-        return new Response('User registered successfully.', { status: 201 });
+        return new Response('성공적으로 회원가입이 완료되었습니다.', { status: 201 });
     } catch (error) {
         console.error("Signup Error:", error);
-        return new Response('An internal server error occurred', { status: 500 });
+        return new Response('서버 오류가 발생하였습니다', { status: 500 });
     } finally {
         if (client) await client.end();
     }
@@ -92,7 +92,7 @@ router.post('/login', async (request: IRequest, env: Env) => {
         };
         
         return new Response(JSON.stringify(tokenDto), { 
-            headers: { 'Content-Type': 'application/json' } 
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } 
         });
     } catch (error) {
         console.error("Login Error:", error);
