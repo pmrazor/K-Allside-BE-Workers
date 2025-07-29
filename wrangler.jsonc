@@ -11,6 +11,9 @@
 	"observability": {
 		"enabled": true
 	},
+	"vars": {
+    "JWT_SECRET": "REDACTED"
+  	},
 	"hyperdrive": [
 			{
     		"binding": "DB",
