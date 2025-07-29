@@ -5,8 +5,17 @@ import usersRouter from './routes/users';
 import manageRouter from './routes/manage';
 import { Env } from './types';
 
-
 const router = Router();
+
+router.options('*', () => {
+  return new Response(null, {
+    headers: {
+      'Access-Control-Allow-Origin': '*', // 실제 프로덕션에서는 프론트엔드 도메인으로 변경
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    },
+  });
+});
 
 router.all('/articles/*', articlesRouter.fetch);
 router.all('/users/*', usersRouter.fetch);
