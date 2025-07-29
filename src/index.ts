@@ -7,6 +7,12 @@ export interface Env {
 
 const router = Router<IRequest>();
 
+const jsonResponse = (data: any, status = 200) => 
+    new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+    });
+
 // --- Helper: 대표 이미지 URL들을 한번에 가져오는 함수 (최종 수정) ---
 const getRepresentativeImages = async (client: Client, summaryIds: number[]): Promise<Map<number, string>> => {
 	if (summaryIds.length === 0) {
@@ -47,7 +53,6 @@ const getRepresentativeImages = async (client: Client, summaryIds: number[]): Pr
 	return resultMap;
 };
 
-// [수정된 부분] 구체적인 경로를 가진 라우트를 먼저 정의합니다.
 // --- API 2: 배너용 오늘 조회수 Top 기사 ---
 router.get('/articles/todaytop', async (request: IRequest, env: Env) => {
 	const category = request.query.category as string | undefined;
@@ -77,7 +82,7 @@ router.get('/articles/todaytop', async (request: IRequest, env: Env) => {
 			name: summary.name,
 			image: imageMap.get(summary.id) || ''
 		}));
-		return new Response(JSON.stringify(dtos), { headers: { 'Content-Type': 'application/json' } });
+		return jsonResponse(dtos)
 	} catch (error) {
 		console.error('TodayTop Error:', error);
 		return new Response('An internal server error occurred', { status: 500 });
@@ -134,7 +139,7 @@ router.get('/articles/recent', async (request: IRequest, env: Env) => {
 			isLast: page >= Math.ceil(totalElements / size) - 1,
 			content: content,
 		};
-		return new Response(JSON.stringify(responseDto), { headers: { 'Content-Type': 'application/json' } });
+		return jsonResponse(responseDto)
 	} catch (error) {
 		console.error('Recent Articles Error:', error);
 		return new Response('An internal server error occurred', { status: 500 });
@@ -183,7 +188,7 @@ router.get('/articles/:displayId', async (request: IRequest, env: Env) => {
 		}
 		const responseDto = { ...summary, image: representativeImage, watched: summary.watched + 1 };
 		delete responseDto.id;
-		return new Response(JSON.stringify(responseDto), { headers: { 'Content-Type': 'application/json' } });
+		return jsonResponse(responseDto)
 	} catch (error) {
 		console.error('Detail Error:', error);
 		if (client) await client.query('ROLLBACK').catch(console.error);
