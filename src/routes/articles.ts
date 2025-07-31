@@ -122,7 +122,7 @@ router.get('/recent', async (request: IRequest, env: Env) => {
             SELECT id, display_id as "displayId", c_id as "category", name, updated_time as "createdTime", watched, liked
             FROM summary
             ${whereClause}
-            ORDER BY created_time DESC
+            ORDER BY updated_time DESC
             LIMIT $${paramIndex++} OFFSET $${paramIndex++}
         `;
         const contentPromise = client.query(contentQuery, [...queryParams, size, page * size]);
