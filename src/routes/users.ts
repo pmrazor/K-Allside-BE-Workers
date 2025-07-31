@@ -2,7 +2,6 @@ import { Router, IRequest } from 'itty-router';
 import { Client } from 'pg';
 import jwt from '@tsndr/cloudflare-worker-jwt';
 import bcrypt from 'bcryptjs';
-import { withAuth } from '../middleware/auth';
 import { Env } from '../types';
 
 const router = Router<IRequest>({ base: '/users' });
