@@ -62,6 +62,7 @@ router.get('/todaytop', async (request: IRequest, env: Env) => {
             SELECT id, display_id as "displayId", c_id as "category", name, watched 
             FROM summary 
             WHERE created_time BETWEEN NOW() - INTERVAL '12 hours' AND NOW()
+            AND queue = 'PROCESSED'
         `;
         const queryParams: any[] = [];
         if (category) {
@@ -104,7 +105,10 @@ router.get('/recent', async (request: IRequest, env: Env) => {
     const client = new Client({ connectionString: env.DB.connectionString });
     try {
         await client.connect();
-        const conditions: string[] = ["created_time >= NOW() - INTERVAL '2 days'"];
+        const conditions: string[] = [
+            "created_time >= NOW() - INTERVAL '2 days'",
+            "queue = 'PROCESSED'"
+        ];
         const queryParams: any[] = [];
         let paramIndex = 1;
         if (category) {
@@ -115,7 +119,7 @@ router.get('/recent', async (request: IRequest, env: Env) => {
         const countQuery = `SELECT COUNT(*) FROM summary ${whereClause}`;
         const countPromise = client.query(countQuery, queryParams);
         const contentQuery = `
-            SELECT id, display_id as "displayId", c_id as "category", name, created_time as "createdTime", watched, liked
+            SELECT id, display_id as "displayId", c_id as "category", name, updated_time as "createdTime", watched, liked
             FROM summary
             ${whereClause}
             ORDER BY created_time DESC
@@ -184,7 +188,7 @@ router.get('/:displayId', async (request: IRequest, env: Env) => {
         // 1. 서머리 기본 정보 조회
         const summaryQuery = `
             SELECT 
-                s.id, s.display_id as "displayId", s.c_id as "category", s.name, s.created_time as "createdTime", s.liked, s.watched,
+                s.id, s.display_id as "displayId", s.c_id as "category", s.name, s.updated_time as "createdTime", s.liked, s.watched,
                 sd.summary_conservative as "summaryConservative", sd.summary_moderate as "summaryModerate", sd.summary_progressive as "summaryProgressive"
             FROM summary s
             JOIN summary_description sd ON s.id = sd.s_id
