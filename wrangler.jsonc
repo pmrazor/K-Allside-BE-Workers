@@ -17,8 +17,8 @@
 	"hyperdrive": [
 			{
     		"binding": "DB",
-      		"id": "b37f2046a5ca4409b946b2e8bca6240f",
-      		"localConnectionString": "postgres://<user>:<password>@<host>:<port>/postgres?sslmode=require"
+      		"id": "cb99a1ea33c045e3ba84f9ffeb559d38",
+      		"localConnectionString": "postgres://<user>:<password>@<host>:<port>/viewpoint?sslmode=require"
     	}
 	]
 	/**
