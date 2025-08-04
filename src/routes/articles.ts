@@ -7,7 +7,7 @@ const router = Router<IRequest>({ base: '/articles' });
 const jsonResponse = (data: any, status = 200) => 
     new Response(JSON.stringify(data), {
         status,
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': 'https://vpoint.co.kr' }
     });
 
 // --- Helper: 대표 이미지 URL들과 미디어 ID를 한번에 가져오는 함수 (수정) ---
