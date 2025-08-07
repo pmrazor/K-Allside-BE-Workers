@@ -10,7 +10,7 @@ const jsonResponse = (data: any, status = 200) =>
         headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': 'https://vpoint.co.kr' }
     });
 
-// --- Helper: 대표 이미지 URL들과 미디어 ID를 한번에 가져오는 함수 (수정) ---
+// --- Helper: 대표 이미지 URL들과 미디어 ID를 한번에 가져오는 함수 ---
 const getRepresentativeImages = async (client: Client, summaryIds: number[]): Promise<Map<number, { imageUrl: string, mediaId: number }>> => {
     if (summaryIds.length === 0) {
         return new Map();
@@ -52,6 +52,101 @@ const getRepresentativeImages = async (client: Client, summaryIds: number[]): Pr
     return resultMap;
 };
 
+// --- Helper: 서머리별 포인트 분포를 가져오는 함수 ---
+const getPointDistributions = async (client: Client, summaryIds: number[]): Promise<Map<number, number[]>> => {
+    if (summaryIds.length === 0) {
+        return new Map();
+    }
+
+    const placeholders = summaryIds.map((_, i) => `$${i + 1}`).join(',');
+    const pointQuery = `
+        SELECT st.s_id, m.point
+        FROM summary_topic st
+        JOIN media_news mn ON st.n_id = mn.id
+        JOIN media m ON mn.m_id = m.id
+        WHERE st.s_id IN (${placeholders})
+    `;
+    
+    const { rows: pointRows } = await client.query(pointQuery, summaryIds);
+
+    // 각 서머리별로 포인트들을 그룹화
+    const pointsBySummaryId = new Map<number, number[]>();
+    for (const row of pointRows) {
+        const summaryId = parseInt(row.s_id, 10);
+        const point = parseInt(row.point, 10);
+        
+        if (!pointsBySummaryId.has(summaryId)) {
+            pointsBySummaryId.set(summaryId, []);
+        }
+        pointsBySummaryId.get(summaryId)?.push(point);
+    }
+
+    // 각 서머리별로 포인트 분포 계산 (0~4 포인트별 개수)
+    const resultMap = new Map<number, number[]>();
+    for (const summaryId of summaryIds) {
+        const points = pointsBySummaryId.get(summaryId) || [];
+        const distribution = [0, 0, 0, 0, 0]; // [point0개수, point1개수, point2개수, point3개수, point4개수]
+        
+        for (const point of points) {
+            if (point >= 0 && point <= 4) {
+                distribution[point]++;
+            }
+        }
+        
+        resultMap.set(summaryId, distribution);
+    }
+    
+    return resultMap;
+};
+
+// --- API 4: 최근 6시간 내 인기 태그 Top 10 ---
+router.get('/toptags', async (request: IRequest, env: Env) => {
+    const category = request.query.category as string | undefined;
+    const client = new Client({ connectionString: env.DB.connectionString });
+    try {
+        await client.connect();
+        
+        // PostgreSQL에서 배열을 언패킹하고 태그별 빈도를 직접 계산
+        let tagsQuery = `
+            SELECT 
+                unnest(tags) as tag,
+                COUNT(*) as count
+            FROM summary 
+            WHERE created_time BETWEEN NOW() - INTERVAL '6 hours' AND NOW()
+            AND queue = 'PROCESSED'
+            AND tags IS NOT NULL 
+            AND array_length(tags, 1) > 0
+        `;
+        
+        const queryParams: any[] = [];
+        if (category) {
+            tagsQuery += ` AND c_id = $1`;
+            queryParams.push(parseInt(category));
+        }
+        
+        tagsQuery += `
+            GROUP BY unnest(tags)
+            ORDER BY COUNT(*) DESC
+            LIMIT 10
+        `;
+        
+        const { rows: tagRows } = await client.query(tagsQuery, queryParams);
+        
+        const topTags = tagRows.map(row => ({
+            name: row.tag,
+            count: parseInt(row.count, 10)
+        }));
+        
+        return jsonResponse(topTags);
+        
+    } catch (error) {
+        console.error('TopTags Error:', error);
+        return new Response('An internal server error occurred', { status: 500 });
+    } finally {
+        if (client) await client.end();
+    }
+});
+
 // --- API 2: 배너용 오늘 조회수 Top 기사 ---
 router.get('/todaytop', async (request: IRequest, env: Env) => {
     const category = request.query.category as string | undefined;
@@ -61,7 +156,7 @@ router.get('/todaytop', async (request: IRequest, env: Env) => {
         let topQuery = `
             SELECT id, display_id as "displayId", c_id as "category", name, watched 
             FROM summary 
-            WHERE created_time BETWEEN NOW() - INTERVAL '12 hours' AND NOW()
+            WHERE created_time BETWEEN NOW() - INTERVAL '6 hours' AND NOW()
             AND queue = 'PROCESSED'
         `;
         const queryParams: any[] = [];
@@ -77,15 +172,23 @@ router.get('/todaytop', async (request: IRequest, env: Env) => {
         }
         
         const summaryIds = topSummaries.map(s => s.id);
-        const imageMap = await getRepresentativeImages(client, summaryIds);
+        
+        // 이미지와 포인트 분포를 병렬로 가져오기
+        const [imageMap, pointMap] = await Promise.all([
+            getRepresentativeImages(client, summaryIds),
+            getPointDistributions(client, summaryIds)
+        ]);
+        
         const dtos = topSummaries.map(summary => {
             const imageData = imageMap.get(summary.id) || { imageUrl: '', mediaId: 0 };
+            const pointDistribution = pointMap.get(summary.id) || [0, 0, 0, 0, 0];
             return {
                 displayId: summary.displayId,
                 category: summary.category,
                 name: summary.name,
                 image: imageData.imageUrl,
-                mediaId: imageData.mediaId
+                mediaId: imageData.mediaId,
+                points: pointDistribution
             };
         });
         return jsonResponse(dtos);
@@ -143,9 +246,17 @@ router.get('/recent', async (request: IRequest, env: Env) => {
         }
         
         const summaryIds = summariesOnPage.map(s => s.id);
-        const imageMap = await getRepresentativeImages(client, summaryIds);
+        
+        // 이미지와 포인트 분포를 병렬로 가져오기
+        const [imageMap, pointMap] = await Promise.all([
+            getRepresentativeImages(client, summaryIds),
+            getPointDistributions(client, summaryIds)
+        ]);
+        
         const content = summariesOnPage.map(summary => {
             const imageData = imageMap.get(summary.id) || { imageUrl: '', mediaId: 0 };
+            const pointDistribution = pointMap.get(summary.id) || [0, 0, 0, 0, 0];
+            
             return {
                 displayId: summary.displayId,
                 category: summary.category,
@@ -154,7 +265,8 @@ router.get('/recent', async (request: IRequest, env: Env) => {
                 watched: summary.watched,
                 liked: summary.liked,
                 image: imageData.imageUrl,
-                mediaId: imageData.mediaId
+                mediaId: imageData.mediaId,
+                points: pointDistribution // [point0개수, point1개수, point2개수, point3개수, point4개수]
             };
         });
         const responseDto = {
@@ -188,7 +300,7 @@ router.get('/:displayId', async (request: IRequest, env: Env) => {
         // 1. 서머리 기본 정보 조회
         const summaryQuery = `
             SELECT 
-                s.id, s.display_id as "displayId", s.c_id as "category", s.name, s.updated_time as "createdTime", s.liked, s.watched,
+                s.id, s.display_id as "displayId", s.c_id as "category", s.name, s.updated_time as "createdTime", s.liked, s.watched, s.tags,
                 sd.summary_conservative as "summaryConservative", sd.summary_moderate as "summaryModerate", sd.summary_progressive as "summaryProgressive"
             FROM summary s
             JOIN summary_description sd ON s.id = sd.s_id
@@ -228,6 +340,10 @@ router.get('/:displayId', async (request: IRequest, env: Env) => {
         `;
         const { rows: imageRows } = await client.query(imageQuery, [summary.id]);
         
+        // 5. 포인트 분포 계산
+        const pointMap = await getPointDistributions(client, [summary.id]);
+        const pointDistribution = pointMap.get(summary.id) || [0, 0, 0, 0, 0];
+        
         await client.query('COMMIT');
         
         let representativeImage = '';
@@ -243,6 +359,8 @@ router.get('/:displayId', async (request: IRequest, env: Env) => {
             image: representativeImage,
             mediaId: representativeMediaId,
             watched: summary.watched + 1,
+            points: pointDistribution,
+            tags: summary.tags || [],
             topics: topicRows.length > 0 ? topicRows : []
         };
         delete responseDto.id;
