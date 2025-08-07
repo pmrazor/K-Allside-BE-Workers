@@ -147,6 +147,333 @@ router.get('/toptags', async (request: IRequest, env: Env) => {
     }
 });
 
+// --- API 5: 서머리 제목 검색 (페이지네이션) ---
+router.get('/search', async (request: IRequest, env: Env) => {
+    const query = request.query.q as string | undefined;
+    const page = parseInt(request.query.page as string || '0');
+    const category = request.query.category as string | undefined;
+    const size = 10;
+    
+    if (!query || query.trim().length === 0) {
+        return new Response('Search query is required', { status: 400 });
+    }
+    
+    const client = new Client({ connectionString: env.DB.connectionString });
+    try {
+        await client.connect();
+        
+        // 기본 검색 쿼리 (카테고리 없는 경우)
+        if (!category) {
+            // 카운트 쿼리
+            const countQuery = `SELECT COUNT(*) FROM summary WHERE queue = 'PROCESSED' AND name ILIKE $1`;
+            const countResult = await client.query(countQuery, [`%${query.trim()}%`]);
+            
+            // 콘텐츠 쿼리
+            const contentQuery = `
+                SELECT id, display_id as "displayId", c_id as "category", name, updated_time as "createdTime", watched, liked
+                FROM summary
+                WHERE queue = 'PROCESSED' AND name ILIKE $1
+                ORDER BY updated_time DESC
+                LIMIT $2 OFFSET $3
+            `;
+            const contentResult = await client.query(contentQuery, [`%${query.trim()}%`, size, page * size]);
+            
+            const totalElements = parseInt(countResult.rows[0].count);
+            const summariesOnPage = contentResult.rows;
+            
+            if (summariesOnPage.length === 0) {
+                return jsonResponse({
+                    totalPages: 0,
+                    totalElements: 0,
+                    currentPage: page,
+                    isFirst: true,
+                    isLast: true,
+                    content: [],
+                });
+            }
+            
+            // 기본 데이터만 반환 (헬퍼 함수 없이)
+            const content = summariesOnPage.map(summary => ({
+                displayId: summary.displayId,
+                category: summary.category,
+                name: summary.name,
+                createdTime: summary.createdTime,
+                watched: summary.watched,
+                liked: summary.liked,
+                image: '',
+                mediaId: 0,
+                points: [0, 0, 0, 0, 0]
+            }));
+            
+            return jsonResponse({
+                totalPages: Math.ceil(totalElements / size),
+                totalElements: totalElements,
+                currentPage: page,
+                isFirst: page === 0,
+                isLast: page >= Math.ceil(totalElements / size) - 1,
+                content: content,
+            });
+            
+        } else {
+            // 카테고리가 있는 경우
+            const categoryId = parseInt(category);
+            
+            // 카운트 쿼리
+            const countQuery = `SELECT COUNT(*) FROM summary WHERE queue = 'PROCESSED' AND name ILIKE $1 AND c_id = $2`;
+            const countResult = await client.query(countQuery, [`%${query.trim()}%`, categoryId]);
+            
+            // 콘텐츠 쿼리
+            const contentQuery = `
+                SELECT id, display_id as "displayId", c_id as "category", name, updated_time as "createdTime", watched, liked
+                FROM summary
+                WHERE queue = 'PROCESSED' AND name ILIKE $1 AND c_id = $2
+                ORDER BY updated_time DESC
+                LIMIT $3 OFFSET $4
+            `;
+            const contentResult = await client.query(contentQuery, [`%${query.trim()}%`, categoryId, size, page * size]);
+            
+            const totalElements = parseInt(countResult.rows[0].count);
+            const summariesOnPage = contentResult.rows;
+            
+            if (summariesOnPage.length === 0) {
+                return jsonResponse({
+                    totalPages: 0,
+                    totalElements: 0,
+                    currentPage: page,
+                    isFirst: true,
+                    isLast: true,
+                    content: [],
+                });
+            }
+            
+            // 기본 데이터만 반환 (헬퍼 함수 없이)
+            const content = summariesOnPage.map(summary => ({
+                displayId: summary.displayId,
+                category: summary.category,
+                name: summary.name,
+                createdTime: summary.createdTime,
+                watched: summary.watched,
+                liked: summary.liked,
+                image: '',
+                mediaId: 0,
+                points: [0, 0, 0, 0, 0]
+            }));
+            
+            return jsonResponse({
+                totalPages: Math.ceil(totalElements / size),
+                totalElements: totalElements,
+                currentPage: page,
+                isFirst: page === 0,
+                isLast: page >= Math.ceil(totalElements / size) - 1,
+                content: content,
+            });
+        }
+        
+    } catch (error) {
+        console.error('Search Error:', error);
+        return new Response('An internal server error occurred', { status: 500 });
+    } finally {
+        if (client) await client.end();
+    }
+});
+
+// --- API 6: 태그로 서머리 검색 (페이지네이션) ---
+router.get('/tag', async (request: IRequest, env: Env) => {
+    const tag = request.query.tag as string | undefined;
+    const page = parseInt(request.query.page as string || '0');
+    const category = request.query.category as string | undefined;
+    const size = 10;
+    
+    if (!tag || tag.trim().length === 0) {
+        return new Response('Tag parameter is required', { status: 400 });
+    }
+    
+    const client = new Client({ connectionString: env.DB.connectionString });
+    try {
+        await client.connect();
+        
+        // 기본 태그 검색 쿼리 (카테고리 없는 경우)
+        if (!category) {
+            // 카운트 쿼리 - PostgreSQL 배열에서 특정 값 검색
+            const countQuery = `SELECT COUNT(*) FROM summary WHERE queue = 'PROCESSED' AND $1 = ANY(tags)`;
+            const countResult = await client.query(countQuery, [tag.trim()]);
+            
+            // 콘텐츠 쿼리
+            const contentQuery = `
+                SELECT id, display_id as "displayId", c_id as "category", name, updated_time as "createdTime", watched, liked
+                FROM summary
+                WHERE queue = 'PROCESSED' AND $1 = ANY(tags)
+                ORDER BY updated_time DESC
+                LIMIT $2 OFFSET $3
+            `;
+            const contentResult = await client.query(contentQuery, [tag.trim(), size, page * size]);
+            
+            const totalElements = parseInt(countResult.rows[0].count);
+            const summariesOnPage = contentResult.rows;
+            
+            if (summariesOnPage.length === 0) {
+                return jsonResponse({
+                    totalPages: 0,
+                    totalElements: 0,
+                    currentPage: page,
+                    isFirst: true,
+                    isLast: true,
+                    content: [],
+                });
+            }
+            
+            const summaryIds = summariesOnPage.map(s => s.id);
+            
+            // 이미지와 포인트 분포 가져오기
+            const imageMap = await getRepresentativeImages(client, summaryIds);
+            const pointMap = await getPointDistributions(client, summaryIds);
+            
+            const content = summariesOnPage.map(summary => {
+                const imageData = imageMap.get(summary.id) || { imageUrl: '', mediaId: 0 };
+                const pointDistribution = pointMap.get(summary.id) || [0, 0, 0, 0, 0];
+                
+                return {
+                    displayId: summary.displayId,
+                    category: summary.category,
+                    name: summary.name,
+                    createdTime: summary.createdTime,
+                    watched: summary.watched,
+                    liked: summary.liked,
+                    image: imageData.imageUrl,
+                    mediaId: imageData.mediaId,
+                    points: pointDistribution
+                };
+            });
+            
+            return jsonResponse({
+                totalPages: Math.ceil(totalElements / size),
+                totalElements: totalElements,
+                currentPage: page,
+                isFirst: page === 0,
+                isLast: page >= Math.ceil(totalElements / size) - 1,
+                content: content,
+            });
+            
+        } else {
+            // 카테고리가 있는 경우
+            const categoryId = parseInt(category);
+            
+            // 카운트 쿼리
+            const countQuery = `SELECT COUNT(*) FROM summary WHERE queue = 'PROCESSED' AND $1 = ANY(tags) AND c_id = $2`;
+            const countResult = await client.query(countQuery, [tag.trim(), categoryId]);
+            
+            // 콘텐츠 쿼리
+            const contentQuery = `
+                SELECT id, display_id as "displayId", c_id as "category", name, updated_time as "createdTime", watched, liked
+                FROM summary
+                WHERE queue = 'PROCESSED' AND $1 = ANY(tags) AND c_id = $2
+                ORDER BY updated_time DESC
+                LIMIT $3 OFFSET $4
+            `;
+            const contentResult = await client.query(contentQuery, [tag.trim(), categoryId, size, page * size]);
+            
+            const totalElements = parseInt(countResult.rows[0].count);
+            const summariesOnPage = contentResult.rows;
+            
+            if (summariesOnPage.length === 0) {
+                return jsonResponse({
+                    totalPages: 0,
+                    totalElements: 0,
+                    currentPage: page,
+                    isFirst: true,
+                    isLast: true,
+                    content: [],
+                });
+            }
+            
+            const summaryIds = summariesOnPage.map(s => s.id);
+            
+            // 이미지와 포인트 분포 가져오기
+            const imageMap = await getRepresentativeImages(client, summaryIds);
+            const pointMap = await getPointDistributions(client, summaryIds);
+            
+            const content = summariesOnPage.map(summary => {
+                const imageData = imageMap.get(summary.id) || { imageUrl: '', mediaId: 0 };
+                const pointDistribution = pointMap.get(summary.id) || [0, 0, 0, 0, 0];
+                
+                return {
+                    displayId: summary.displayId,
+                    category: summary.category,
+                    name: summary.name,
+                    createdTime: summary.createdTime,
+                    watched: summary.watched,
+                    liked: summary.liked,
+                    image: imageData.imageUrl,
+                    mediaId: imageData.mediaId,
+                    points: pointDistribution
+                };
+            });
+            
+            return jsonResponse({
+                totalPages: Math.ceil(totalElements / size),
+                totalElements: totalElements,
+                currentPage: page,
+                isFirst: page === 0,
+                isLast: page >= Math.ceil(totalElements / size) - 1,
+                content: content,
+            });
+        }
+        
+    } catch (error) {
+        console.error('Tag Search Error:', error);
+        return new Response('An internal server error occurred', { status: 500 });
+    } finally {
+        if (client) await client.end();
+    }
+});
+
+// --- API 7: 태그 자동완성 제안 ---
+router.get('/tag-suggestions', async (request: IRequest, env: Env) => {
+    const query = request.query.q as string | undefined;
+    const limit = parseInt(request.query.limit as string || '10');
+    
+    if (!query || query.trim().length === 0) {
+        return new Response('Query parameter is required', { status: 400 });
+    }
+    
+    const client = new Client({ connectionString: env.DB.connectionString });
+    try {
+        await client.connect();
+        
+        const suggestionsQuery = `
+            SELECT 
+                tag,
+                COUNT(*) as frequency
+            FROM (
+                SELECT unnest(tags) as tag
+                FROM summary 
+                WHERE queue = 'PROCESSED'
+                AND tags IS NOT NULL 
+                AND array_length(tags, 1) > 0
+            ) AS tag_data
+            WHERE tag ILIKE $1
+            GROUP BY tag
+            ORDER BY COUNT(*) DESC
+            LIMIT $2
+        `;
+        
+        const { rows: suggestionRows } = await client.query(suggestionsQuery, [`%${query.trim()}%`, Math.min(limit, 20)]);
+        
+        const suggestions = suggestionRows.map(row => ({
+            tag: row.tag,
+            frequency: parseInt(row.frequency, 10)
+        }));
+        
+        return jsonResponse(suggestions);
+        
+    } catch (error) {
+        console.error('Tag Suggestions Error:', error);
+        return new Response('An internal server error occurred', { status: 500 });
+    } finally {
+        if (client) await client.end();
+    }
+});
+
 // --- API 2: 배너용 오늘 조회수 Top 기사 ---
 router.get('/todaytop', async (request: IRequest, env: Env) => {
     const category = request.query.category as string | undefined;
