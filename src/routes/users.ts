@@ -5,31 +5,39 @@ import bcrypt from 'bcryptjs';
 import { Env } from '../types';
 
 const router = Router<IRequest>({ base: '/users' });
+const allowedOrigins = ['https://vpoint.co.kr', 'http://localhost:3000'];
 
-// CORS 헤더 유틸리티 함수
-const corsHeaders = {
-  'Access-Control-Allow-Origin': 'https://vpoint.co.kr',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+// CORS 헤더 생성 함수
+const getCorsHeaders = (request: IRequest): Record<string, string> => {
+  const origin = request.headers.get('Origin');
+  const allowedOrigin = allowedOrigins.includes(origin || '') ? origin : 'https://vpoint.co.kr';
+  
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin || 'https://vpoint.co.kr',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  };
 };
 
 // OPTIONS 요청 처리 (preflight)
-router.options('/signup', () => {
+router.options('/signup', (request: IRequest) => {
   return new Response(null, {
     status: 200,
-    headers: corsHeaders
+    headers: getCorsHeaders(request)
   });
 });
 
-router.options('/login', () => {
+router.options('/login', (request: IRequest) => {
   return new Response(null, {
     status: 200,
-    headers: corsHeaders
+    headers: getCorsHeaders(request)
   });
 });
 
 // 회원가입
 router.post('/signup', async (request: IRequest, env: Env) => {
+  const corsHeaders = getCorsHeaders(request);
+  
   const { email, password, nickname }: { email: string; password: string; nickname: string } = await request.json();
   
   if (!email || !password || !nickname) {
@@ -83,6 +91,8 @@ router.post('/signup', async (request: IRequest, env: Env) => {
 
 // 로그인
 router.post('/login', async (request: IRequest, env: Env) => {
+  const corsHeaders = getCorsHeaders(request);
+  
   const { email, password }: { email: string; password: string } = await request.json();
   
   if (!email || !password) {
