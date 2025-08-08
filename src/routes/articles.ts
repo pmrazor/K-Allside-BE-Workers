@@ -100,7 +100,7 @@ const getPointDistributions = async (client: Client, summaryIds: number[]): Prom
     return resultMap;
 };
 
-// --- API 4: 최근 6시간 내 인기 태그 Top 10 ---
+// --- API 4: 최근 6시간 내 인기 태그 Top 15 ---
 router.get('/toptags', async (request: IRequest, env: Env) => {
     const category = request.query.category as string | undefined;
     const client = new Client({ connectionString: env.DB.connectionString });
@@ -128,7 +128,7 @@ router.get('/toptags', async (request: IRequest, env: Env) => {
         tagsQuery += `
             GROUP BY unnest(tags)
             ORDER BY COUNT(*) DESC
-            LIMIT 10
+            LIMIT 15
         `;
         
         const { rows: tagRows } = await client.query(tagsQuery, queryParams);
