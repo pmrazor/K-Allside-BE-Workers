@@ -4,6 +4,7 @@ export interface Env {
     
     // JWT 시크릿
     JWT_SECRET: string;
+    GOOGLE_CLIENT_ID: string;
 }
 
 // 사용자 정보 인터페이스

@@ -12,7 +12,8 @@
 		"enabled": true
 	},
 	"vars": {
-    "JWT_SECRET": "REDACTED"
+		"GOOGLE_CLIENT_ID": "971743871953-o9q29oub37fnl30p2id9pfv2mpeui3fq.apps.googleusercontent.com",
+    	"JWT_SECRET": "REDACTED"
   	},
 	"hyperdrive": [
 			{
