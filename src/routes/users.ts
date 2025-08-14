@@ -27,7 +27,7 @@ interface GoogleUserInfo {
   picture: string;
 }
 
-// 구글 토큰 정보 타입
+// 구글 토큰 정보 타입 (ID 토큰 내용)
 interface GoogleTokenInfo {
   aud: string;
   exp: number;
@@ -40,10 +40,20 @@ interface GoogleTokenInfo {
   iat: number;
 }
 
-// 구글 ID 토큰 검증 및 사용자 정보 가져오기
+// 구글 토큰 응답 타입 (OAuth2 토큰 엔드포인트 응답)
+interface GoogleTokenResponse {
+  access_token: string;
+  expires_in: number;
+  id_token: string;
+  refresh_token?: string;
+  scope: string;
+  token_type: string;
+}
+
+// 구글 ID 토큰 검증 함수
 const verifyGoogleIdToken = async (idToken: string, env: Env): Promise<GoogleUserInfo | null> => {
   try {
-    // Google의 공개 키로 JWT 토큰 검증
+    // Google의 tokeninfo 엔드포인트로 토큰 검증
     const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${idToken}`);
     
     if (!response.ok) {
@@ -58,19 +68,19 @@ const verifyGoogleIdToken = async (idToken: string, env: Env): Promise<GoogleUse
       return null;
     }
     
-    // 클라이언트 ID 검증 (aud 필드가 우리 클라이언트 ID와 일치하는지)
+    // 클라이언트 ID 검증
     if (tokenInfo.aud !== env.GOOGLE_CLIENT_ID) {
       console.error('Invalid audience');
       return null;
     }
 
-    // 토큰이 만료되지 않았는지 확인
+    // 토큰 만료 확인
     if (tokenInfo.exp < Math.floor(Date.now() / 1000)) {
       console.error('Token expired');
       return null;
     }
 
-    // 이메일이 검증되었는지 확인
+    // 이메일 검증 확인
     if (!tokenInfo.email_verified) {
       console.error('Email not verified');
       return null;
@@ -80,7 +90,7 @@ const verifyGoogleIdToken = async (idToken: string, env: Env): Promise<GoogleUse
       id: tokenInfo.sub,
       email: tokenInfo.email,
       name: tokenInfo.name,
-      picture: tokenInfo.picture || '' // picture는 선택적일 수 있음
+      picture: tokenInfo.picture || ''
     };
   } catch (error) {
     console.error('Google token verification error:', error);
@@ -103,7 +113,7 @@ router.options('/login', (request: IRequest) => {
   });
 });
 
-router.options('/google-auth', (request: IRequest) => {
+router.options('/google-callback', (request: IRequest) => {
   return new Response(null, {
     status: 200,
     headers: getCorsHeaders(request)
@@ -218,7 +228,8 @@ router.post('/login', async (request: IRequest, env: Env) => {
       accessToken: token,
       email: user.email,
       nickname: user.nickname,
-      point: user.point
+      point: user.point,
+      profileImage: user.profile_image
     };
 
     return new Response(JSON.stringify(tokenDto), {
@@ -238,133 +249,169 @@ router.post('/login', async (request: IRequest, env: Env) => {
   }
 });
 
-// 구글 OAuth 로그인/회원가입
-router.post('/google-auth', async (request: IRequest, env: Env) => {
+// 구글 OAuth 콜백 (리디렉션 방식)
+router.post('/google-callback', async (request: IRequest, env: Env) => {
   const corsHeaders = getCorsHeaders(request);
   
-  const { idToken }: { idToken: string } = await request.json();
+  const { code }: { code: string } = await request.json();
   
-  if (!idToken) {
-    return new Response('ID token is required.', { 
+  if (!code) {
+    return new Response('Authorization code is required.', { 
       status: 400,
       headers: corsHeaders
     });
   }
 
-  // 구글 ID 토큰 검증 및 사용자 정보 가져오기
-  const googleUser = await verifyGoogleIdToken(idToken, env);
-  if (!googleUser) {
-    return new Response('Invalid Google ID token.', { 
-      status: 401,
-      headers: corsHeaders
-    });
-  }
-
-  const client = new Client({ connectionString: env.DB.connectionString });
-  
   try {
-    await client.connect();
+    // 1. Google OAuth2 토큰 엔드포인트로 authorization code 교환
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        code: code,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: `${env.CLIENT_URL}/auth/google/callback`,
+        grant_type: 'authorization_code',
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      const error = await tokenResponse.text();
+      console.error('Token exchange failed:', error);
+      return new Response('Token exchange failed.', { 
+        status: 400,
+        headers: corsHeaders
+      });
+    }
+
+    const tokenData: GoogleTokenResponse = await tokenResponse.json();
+    const { id_token } = tokenData;
+
+    if (!id_token) {
+      return new Response('ID token not received.', { 
+        status: 400,
+        headers: corsHeaders
+      });
+    }
+
+    // 2. ID 토큰 검증 및 사용자 정보 추출
+    const googleUser = await verifyGoogleIdToken(id_token, env);
+    if (!googleUser) {
+      return new Response('Invalid Google ID token.', { 
+        status: 401,
+        headers: corsHeaders
+      });
+    }
+
+    // 3. 데이터베이스 처리
+    const client = new Client({ connectionString: env.DB.connectionString });
     
-    // 기존 사용자 확인 (구글 OAuth 사용자)
-    const { rows: existingUsers } = await client.query(
-      "SELECT * FROM users WHERE email = $1 AND provider = 'google'",
-      [googleUser.email]
-    );
-    
-    let user;
-    
-    if (existingUsers.length > 0) {
-      // 기존 사용자 로그인
-      user = existingUsers[0];
+    try {
+      await client.connect();
       
-      // 사용자 정보 업데이트 (프로필 사진, 이름 등이 변경될 수 있음)
-      await client.query(
-        "UPDATE users SET nickname = $1, profile_image = $2, updated_at = NOW() WHERE id = $3",
-        [googleUser.name, googleUser.picture, user.id]
-      );
-      
-      // 업데이트된 정보로 다시 조회
-      const { rows: updatedUsers } = await client.query(
-        "SELECT * FROM users WHERE id = $1",
-        [user.id]
-      );
-      user = updatedUsers[0];
-    } else {
-      // 이메일이 이미 일반 계정으로 존재하는지 확인
-      const { rows: localUsers } = await client.query(
-        "SELECT 1 FROM users WHERE email = $1 AND provider = 'local'",
+      // 기존 구글 사용자 확인
+      const { rows: existingUsers } = await client.query(
+        "SELECT * FROM users WHERE email = $1 AND provider = 'google'",
         [googleUser.email]
       );
       
-      if (localUsers.length > 0) {
-        return new Response('이 이메일로 이미 가입된 계정이 있습니다. 일반 로그인을 사용해주세요.', { 
-          status: 409,
-          headers: corsHeaders
-        });
-      }
+      let user;
       
-      // 닉네임 중복 확인 및 고유 닉네임 생성
-      let nickname = googleUser.name;
-      let nicknameExists = true;
-      let counter = 0;
-      
-      while (nicknameExists) {
-        const checkNickname = counter === 0 ? nickname : `${nickname}${counter}`;
-        const { rows: nicknameCheck } = await client.query(
-          "SELECT 1 FROM users WHERE nickname = $1 LIMIT 1",
-          [checkNickname]
+      if (existingUsers.length > 0) {
+        // 기존 사용자 로그인 - 정보 업데이트
+        user = existingUsers[0];
+        
+        await client.query(
+          "UPDATE users SET nickname = $1, profile_image = $2, updated_time = CURRENT_TIMESTAMP WHERE id = $3",
+          [googleUser.name, googleUser.picture, user.id]
         );
         
-        if (nicknameCheck.length === 0) {
-          nickname = checkNickname;
-          nicknameExists = false;
-        } else {
+        // 업데이트된 정보로 다시 조회
+        const { rows: updatedUsers } = await client.query(
+          "SELECT * FROM users WHERE id = $1",
+          [user.id]
+        );
+        user = updatedUsers[0];
+      } else {
+        // 동일한 이메일의 일반 계정이 있는지 확인
+        const { rows: localUsers } = await client.query(
+          "SELECT 1 FROM users WHERE email = $1 AND provider = 'local'",
+          [googleUser.email]
+        );
+        
+        if (localUsers.length > 0) {
+          return new Response('이 이메일로 이미 가입된 계정이 있습니다. 일반 로그인을 사용해주세요.', { 
+            status: 409,
+            headers: corsHeaders
+          });
+        }
+        
+        // 닉네임 중복 확인 및 고유 닉네임 생성
+        let nickname = googleUser.name;
+        let counter = 0;
+        
+        while (true) {
+          const checkNickname = counter === 0 ? nickname : `${nickname}${counter}`;
+          const { rows: nicknameCheck } = await client.query(
+            "SELECT 1 FROM users WHERE nickname = $1 LIMIT 1",
+            [checkNickname]
+          );
+          
+          if (nicknameCheck.length === 0) {
+            nickname = checkNickname;
+            break;
+          }
           counter++;
         }
+        
+        // 새 구글 사용자 생성
+        const { rows: newUsers } = await client.query(
+          "INSERT INTO users (email, nickname, point, role, provider, google_id, profile_image, created_time, updated_time) VALUES ($1, $2, 2, 'USER', 'google', $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING *",
+          [googleUser.email, nickname, googleUser.id, googleUser.picture]
+        );
+        
+        user = newUsers[0];
       }
+
+      // JWT 토큰 생성
+      const token = await jwt.sign({
+        userId: user.id,
+        email: user.email,
+        nickname: user.nickname,
+        role: user.role,
+        exp: Math.floor(Date.now() / 1000) + (60 * 60 * 24) // 24시간 만료
+      }, env.JWT_SECRET);
+
+      // 응답 반환
+      const tokenDto = {
+        grantType: 'Bearer',
+        accessToken: token,
+        email: user.email,
+        nickname: user.nickname,
+        point: user.point,
+        profileImage: user.profile_image
+      };
+
+      return new Response(JSON.stringify(tokenDto), {
+        headers: {
+          'Content-Type': 'application/json',
+          ...corsHeaders
+        }
+      });
       
-      // 새 사용자 생성
-      const { rows: newUsers } = await client.query(
-        "INSERT INTO users (email, nickname, point, role, provider, google_id, profile_image) VALUES ($1, $2, 2, 'USER', 'google', $3, $4) RETURNING *",
-        [googleUser.email, nickname, googleUser.id, googleUser.picture]
-      );
-      
-      user = newUsers[0];
+    } finally {
+      if (client) await client.end();
     }
-
-    // JWT 생성
-    const token = await jwt.sign({
-      userId: user.id,
-      email: user.email,
-      nickname: user.nickname,
-      role: user.role,
-      exp: Math.floor(Date.now() / 1000) + (60 * 60 * 24) // 24시간 만료
-    }, env.JWT_SECRET);
-
-    // TokenDto 응답 반환
-    const tokenDto = {
-      grantType: 'Bearer',
-      accessToken: token,
-      email: user.email,
-      nickname: user.nickname,
-      point: user.point,
-      profileImage: user.profile_image
-    };
-
-    return new Response(JSON.stringify(tokenDto), {
-      headers: {
-        'Content-Type': 'application/json',
-        ...corsHeaders
-      }
-    });
+    
   } catch (error) {
-    console.error("Google Auth Error:", error);
+    console.error("Google Callback Error:", error);
     return new Response('An internal server error occurred', { 
       status: 500,
       headers: corsHeaders
     });
-  } finally {
-    if (client) await client.end();
   }
 });
 

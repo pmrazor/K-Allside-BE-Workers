@@ -13,6 +13,8 @@
 	},
 	"vars": {
 		"GOOGLE_CLIENT_ID": "971743871953-o9q29oub37fnl30p2id9pfv2mpeui3fq.apps.googleusercontent.com",
+		"GOOGLE_CLIENT_SECRET": "REDACTED_GOOGLE_OAUTH_SECRET",
+		"CLIENT_URL": "https://vpoint.co.kr",
     	"JWT_SECRET": "REDACTED"
   	},
 	"hyperdrive": [
